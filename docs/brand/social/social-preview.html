@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<!-- Source of docs/brand/social/social-preview.png (GitHub social preview, 1280x640). Same design as
+     the landing page's og.png. Rebuild from this folder with:
+     chrome --headless=new --hide-scrollbars --window-size=1280,640 --screenshot=social-preview.png social-preview.html -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Sora:wght@600&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body { background: radial-gradient(760px 520px at 86% 78%, rgba(240,122,58,.2), transparent 65%), #0b0c0d;
+         color: #d6d9de; font-family: Inter, "Segoe UI", sans-serif; position: relative; }
+  .dots { position: absolute; inset: 0; background-image: radial-gradient(rgba(243,236,228,.1) 1px, transparent 1.3px); background-size: 26px 26px;
+          -webkit-mask-image: radial-gradient(760px 520px at 25% 35%, #000, transparent 75%); }
+  .copy { position: absolute; left: 84px; top: 82px; width: 600px; }
+  .brand { display: flex; align-items: center; gap: 14px; font: 600 30px/1 Sora, sans-serif; color: #f3ece4; letter-spacing: -.02em; }
+  .brand img { width: 50px; height: 50px; }
+  h1 { margin-top: 54px; font: 600 60px/1.02 Sora, sans-serif; letter-spacing: -.045em; color: #f3ece4; }
+  h1 span { color: #f07a3a; }
+  p { margin-top: 24px; font-size: 24px; line-height: 1.4; color: #979ca5; width: 520px; }
+  .tags { position: absolute; left: 84px; bottom: 70px; display: flex; gap: 12px; }
+  .tags span { height: 40px; padding: 0 16px; border-radius: 99px; border: 1px solid #2c2f35; background: #101113; display: flex; align-items: center; gap: 9px; font-size: 18px; color: #c9ccd2; }
+  .tags span b { font-weight: 600; color: #16110e; background: #f07a3a; border-radius: 99px; padding: 3px 10px; font-size: 15px; margin-left: -10px; }
+  .tags svg { width: 16px; height: 16px; fill: currentColor; }
+
+  .win { position: absolute; left: 726px; top: 100px; width: 480px; height: 440px; border-radius: 16px; padding: 6px;
+         background: linear-gradient(180deg, rgba(255,255,255,.15), rgba(255,255,255,.03)); box-shadow: 0 40px 120px -20px rgba(0,0,0,.9); }
+  .in { height: 100%; border-radius: 11px; background: #101113; overflow: hidden; font-family: "Segoe UI", Inter, sans-serif; }
+  .bar { height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 16px; background: #0b0c0d; border-bottom: 1px solid #2c2f35; font-size: 15px; color: #d6d9de; }
+  .bar img { width: 20px; height: 20px; }
+  .bar i { font-style: normal; color: #696e77; }
+  .bar em { font-style: normal; color: #f07a3a; }
+  .card { margin: 16px; padding: 20px 22px; border-radius: 10px; background: #1a1c1f; border: 1px solid #2c2f35; display: flex; align-items: center; justify-content: space-between; }
+  .k { font-size: 15px; color: #979ca5; }
+  .n { margin-top: 2px; font-size: 48px; font-weight: 600; color: #f07a3a; letter-spacing: -.02em; }
+  .n small { font-size: 20px; color: #979ca5; font-weight: 400; margin-left: 6px; }
+  .btn { margin-top: 12px; display: inline-flex; height: 34px; align-items: center; padding: 0 14px; border-radius: 7px; background: #f07a3a; color: #16110e; font-size: 14px; font-weight: 600; }
+  .orb { position: relative; width: 116px; height: 116px; }
+  .orb::before, .orb::after { content: ""; position: absolute; inset: 0; border-radius: 50%;
+    background: conic-gradient(from 40deg, #d24e18, #f07a3a 25%, #ffc48a 38%, #f07a3a 50%, #d24e18 70%, #ffc48a 85%, #d24e18);
+    -webkit-mask: radial-gradient(closest-side, transparent 80%, #000 84%, #000 94%, transparent 100%); }
+  .orb::after { filter: blur(10px); opacity: .75; }
+  .orb div { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: #979ca5; font-size: 13px; }
+  .orb b { display: block; font-size: 30px; color: #d6d9de; font-weight: 600; }
+  .rows { margin: 0 16px; border-radius: 10px; background: #1a1c1f; border: 1px solid #2c2f35; }
+  .r { height: 50px; display: flex; align-items: center; gap: 12px; padding: 0 14px; border-top: 1px solid #2c2f35; font-size: 14px; }
+  .r:first-child { border-top: 0; }
+  .t { width: 26px; height: 26px; border-radius: 7px; background: #f07a3a; }
+  .r .nm { flex: 1; }
+  .r .nm span { display: block; font-size: 12px; color: #979ca5; }
+  .r .b { width: 80px; height: 5px; border-radius: 3px; background: #22252a; }
+  .r .b i { display: block; height: 100%; border-radius: 3px; background: #f07a3a; }
+  .r .s { width: 80px; text-align: right; }
+</style>
+</head>
+<body>
+  <div class="dots"></div>
+  <div class="copy">
+    <div class="brand"><img src="mark.svg" alt="">Rusty Cleaner</div>
+    <h1>Sweep the clutter.<br><span>Keep the rest.</span></h1>
+    <p>A calm, fast system cleaner for Windows. Free and open source.</p>
+  </div>
+  <div class="tags">
+    <span><b>v0.1.0</b></span>
+    <span><svg viewBox="0 0 16 16"><path d="M1 2.6 6.6 1.8v5.5H1V2.6Zm6.4-.9L15 .6v6.7H7.4V1.7ZM1 8.1h5.6v5.5L1 12.8V8.1Zm6.4 0H15v6.7l-7.6-1.1V8.1Z"/></svg>Windows 10 &amp; 11</span>
+    <span>No telemetry</span>
+  </div>
+  <div class="win"><div class="in">
+    <div class="bar"><img src="mark.svg" alt="">rusty cleaner <i>/</i> <em>sweep</em></div>
+    <div class="card">
+      <div><div class="k">Ready to sweep</div><div class="n">1.42<small>GB</small></div><span class="btn">Sweep now</span></div>
+      <div class="orb"><div><b>7</b>areas</div></div>
+    </div>
+    <div class="rows">
+      <div class="r"><span class="t"></span><div class="nm">System<span>Your temporary files</span></div><div class="b"><i style="width:100%"></i></div><div class="s">612.4 MB</div></div>
+      <div class="r"><span class="t" style="background:#5b86b8"></span><div class="nm">Google Chrome<span>Internet cache</span></div><div class="b"><i style="width:52%"></i></div><div class="s">318.7 MB</div></div>
+      <div class="r"><span class="t" style="background:#e0a22b"></span><div class="nm">Windows Update<span>Downloaded updates</span></div><div class="b"><i style="width:35%"></i></div><div class="s">214.0 MB</div></div>
+    </div>
+  </div></div>
+</body>
+</html>

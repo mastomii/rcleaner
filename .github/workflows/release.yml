@@ -48,8 +48,11 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           files=(dist/rusty-cleaner-* dist/SHA256SUMS.txt)
+          notes="docs/releases/${tag#v}.md"
+          if [ -f "$notes" ]; then notes_arg=(--notes-file "$notes"); else notes_arg=(--generate-notes); fi
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "${files[@]}" --clobber
+            if [ -f "$notes" ]; then gh release edit "$tag" --notes-file "$notes"; fi
           else
-            gh release create "$tag" "${files[@]}" --title "Rusty Cleaner ${tag#v}" --generate-notes
+            gh release create "$tag" "${files[@]}" --title "Rusty Cleaner ${tag#v}" "${notes_arg[@]}"
           fi

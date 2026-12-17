@@ -6,7 +6,7 @@
 
 **A calm, fast system cleaner for Windows: junk files, registry leftovers, startup apps and disk space in one small window.**
 
-**[Download](#download)** &nbsp;·&nbsp; **[Features](#features)** &nbsp;·&nbsp; **[Safety](#safety)** &nbsp;·&nbsp; **[Screenshots](#screenshots)** &nbsp;·&nbsp; **[Build](#building-from-source)**
+**[Website](https://rcleaner.ship.ai.id)** &nbsp;·&nbsp; **[Download](#download)** &nbsp;·&nbsp; **[Features](#features)** &nbsp;·&nbsp; **[Safety](#safety)** &nbsp;·&nbsp; **[Screenshots](#screenshots)** &nbsp;·&nbsp; **[Build](#building-from-source)**
 
 [![CI](https://github.com/mastomii/rcleaner/actions/workflows/ci.yml/badge.svg)](https://github.com/mastomii/rcleaner/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/mastomii/rcleaner?include_prereleases)](https://github.com/mastomii/rcleaner/releases)
@@ -147,7 +147,8 @@ Add `-NoInstaller` to build only the portable zip, or `-SkipBuild` to package th
 
 ### Releasing
 
-Bump `version` in `Cargo.toml`, commit, then push a matching tag:
+Bump `version` in `Cargo.toml`, write the notes in `docs/releases/<version>.md`, commit, then
+push a matching tag:
 
 ```powershell
 git tag v0.1.0
@@ -155,7 +156,7 @@ git push origin v0.1.0
 ```
 
 The [Release workflow](.github/workflows/release.yml) runs the tests, builds both downloads on
-Windows and publishes them as a GitHub release.
+Windows and publishes them as a GitHub release, with the notes from `docs/releases/`.
 
 ### Screenshot mode
 
