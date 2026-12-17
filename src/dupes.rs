@@ -52,6 +52,10 @@ pub struct DupeGroup {
     pub size: u64,
     /// Sorted newest first.
     pub files: Vec<DupeFile>,
+    /// All copies sit in one folder and their names differ only by numbers
+    /// (`part-f001.bin`, `part-f002.bin`): likely pieces of one whole rather than
+    /// copies, so they are never selected automatically.
+    pub numbered_set: bool,
 }
 
 impl DupeGroup {
@@ -72,6 +76,11 @@ pub struct DupeReport {
     pub bytes_scanned: u64,
     pub elapsed_ms: u64,
     pub cancelled: bool,
+    /// Virtual machine disks and state files that were left out on purpose.
+    pub skipped_vm_files: u64,
+    /// Files that matched only because they hold nothing but zero bytes
+    /// (preallocated or placeholder files), left out on purpose.
+    pub skipped_blank: u64,
 }
 
 pub struct DupeShared {
@@ -91,6 +100,8 @@ pub struct DupeShared {
     pub bytes_hashed: AtomicU64,
     /// Unreadable directories / files (access denied, locked, vanished).
     pub errors: AtomicU64,
+    /// Virtual machine files left out while listing.
+    pub vm_skipped: AtomicU64,
     pub current: Mutex<String>,
     /// Set (SeqCst) before `done` is stored true.
     pub result: Mutex<Option<DupeReport>>,
@@ -117,6 +128,7 @@ impl DupeShared {
             bytes_to_hash: AtomicU64::new(0),
             bytes_hashed: AtomicU64::new(0),
             errors: AtomicU64::new(0),
+            vm_skipped: AtomicU64::new(0),
             current: Mutex::new(String::new()),
             result: Mutex::new(None),
             started: Instant::now(),
@@ -174,6 +186,8 @@ pub fn start(opts: DupeOptions) -> Arc<DupeShared> {
                 bytes_scanned: 0,
                 elapsed_ms: 0,
                 cancelled: false,
+                skipped_vm_files: 0,
+                skipped_blank: 0,
             },
         );
     }
@@ -221,6 +235,71 @@ impl Hash128 {
         self.b.write_u64(!len);
         ((self.a.finish() as u128) << 64) | self.b.finish() as u128
     }
+}
+
+// ---------------------------------------------------------------------------
+// Files that must never be offered as copies
+// ---------------------------------------------------------------------------
+
+/// Virtual machine disks, snapshots and state. Their split extents and
+/// preallocated parts are often byte-identical (all zeros) yet each one is a
+/// required piece of a disk: removing any of them breaks the VM.
+const VM_EXTENSIONS: &[&str] = &[
+    "vmdk", "vmem", "vmsn", "vmss", "vmsd", "vmx", "vmxf", "nvram", "scoreboard", // VMware
+    "vhd", "vhdx", "avhd", "avhdx", "vmcx", "vmrs", "vmgs",                         // Hyper-V
+    "vdi", "vbox", "sav",                                                           // VirtualBox
+    "qcow", "qcow2", "hdd", "hds",                                                  // QEMU, Parallels
+];
+
+fn is_vm_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| VM_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(e)))
+        .unwrap_or(false)
+}
+
+/// Stand-in hash for content that is nothing but zero bytes.
+const BLANK: u128 = 0;
+
+fn is_blank(d: &[u8]) -> bool {
+    d.iter().all(|&b| b == 0)
+}
+
+/// A file name with every run of digits replaced by `#`.
+fn digit_shape(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut in_digits = false;
+    for c in name.chars() {
+        if c.is_ascii_digit() {
+            if !in_digits {
+                out.push('#');
+            }
+            in_digits = true;
+        } else {
+            out.push(c);
+            in_digits = false;
+        }
+    }
+    out.to_lowercase()
+}
+
+/// True when every file is in the same folder and the names differ only by
+/// numbers, except the usual copy pattern `name (2).ext`.
+fn is_numbered_set(files: &[DupeFile]) -> bool {
+    if files.len() < 2 {
+        return false;
+    }
+    let dir = files[0].path.parent();
+    let names: Vec<String> = files
+        .iter()
+        .map(|f| f.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+        .collect();
+    let shape = digit_shape(&names[0]);
+    shape.contains('#')
+        && !shape.contains("(#)")
+        && files.iter().all(|f| f.path.parent() == dir)
+        && names.iter().all(|n| digit_shape(n) == shape)
+        && names.iter().collect::<std::collections::HashSet<_>>().len() == names.len()
 }
 
 // ---------------------------------------------------------------------------
@@ -370,7 +449,9 @@ fn list_worker(q: &ListQueue, opts: &DupeOptions, s: &DupeShared) -> Vec<Item> {
                         subdirs.push(ent.path());
                     } else if md.is_file() {
                         let size = md.len();
-                        if size >= min {
+                        if size >= min && is_vm_file(&ent.path()) {
+                            s.vm_skipped.fetch_add(1, Ordering::Relaxed);
+                        } else if size >= min {
                             items.push(Item {
                                 path: ent.path(),
                                 size,
@@ -472,9 +553,13 @@ fn partial_hash(it: &Item, buf: &mut [u8]) -> Option<u128> {
         let n = it.size as usize;
         f.read_exact(&mut buf[..n]).ok()?;
         h.update(&buf[..n]);
+        let blank = is_blank(&buf[..n]);
         // The file must not have grown since listing.
         if f.read(&mut buf[..1]).ok()? != 0 {
             return None;
+        }
+        if blank {
+            return Some(BLANK);
         }
     } else {
         let p = PARTIAL as usize;
@@ -491,6 +576,7 @@ fn full_hash(it: &Item, buf: &mut [u8], s: &DupeShared) -> Option<u128> {
     let mut f = fs::File::open(&it.path).ok()?;
     let mut h = Hash128::new();
     let mut total = 0u64;
+    let mut blank = true;
     loop {
         if s.cancelled() {
             return None;
@@ -502,6 +588,7 @@ fn full_hash(it: &Item, buf: &mut [u8], s: &DupeShared) -> Option<u128> {
             Err(_) => return None,
         };
         h.update(&buf[..n]);
+        blank = blank && is_blank(&buf[..n]);
         total += n as u64;
         s.bytes_hashed.fetch_add(n as u64, Ordering::Relaxed);
         if total > it.size {
@@ -510,6 +597,9 @@ fn full_hash(it: &Item, buf: &mut [u8], s: &DupeShared) -> Option<u128> {
     }
     if total != it.size {
         return None;
+    }
+    if blank {
+        return Some(BLANK);
     }
     Some(h.finish(it.size))
 }
@@ -529,12 +619,23 @@ fn regroup<K: std::hash::Hash + Eq>(pairs: impl IntoIterator<Item = (K, usize)>)
 
 fn run(opts: &DupeOptions, s: &DupeShared) -> DupeReport {
     let t0 = Instant::now();
+    let blank_count = AtomicU64::new(0);
     let finish = |groups: Vec<DupeGroup>, files: u64, bytes: u64, cancelled: bool| DupeReport {
         groups,
         files_scanned: files,
         bytes_scanned: bytes,
         elapsed_ms: t0.elapsed().as_millis() as u64,
         cancelled,
+        skipped_vm_files: s.vm_skipped.load(Ordering::Relaxed),
+        skipped_blank: blank_count.load(Ordering::Relaxed),
+    };
+    // Files holding only zero bytes match each other without being copies of
+    // anything (preallocated disks, reserved space, placeholders): drop them.
+    let not_blank = |pairs: Vec<(usize, u128)>| -> Vec<(usize, u128)> {
+        let before = pairs.len();
+        let kept: Vec<(usize, u128)> = pairs.into_iter().filter(|&(_, h)| h != BLANK).collect();
+        blank_count.fetch_add((before - kept.len()) as u64, Ordering::Relaxed);
+        kept
     };
 
     // 1. Listing
@@ -563,7 +664,7 @@ fn run(opts: &DupeOptions, s: &DupeShared) -> DupeReport {
     if s.cancelled() {
         return finish(Vec::new(), n_files, bytes, true);
     }
-    let partial_groups = regroup(partial.into_iter().map(|(i, h)| ((items[i].size, h), i)));
+    let partial_groups = regroup(not_blank(partial).into_iter().map(|(i, h)| ((items[i].size, h), i)));
 
     // Small files (<= 32 KiB) were hashed in full already.
     let mut confirmed: Vec<Vec<usize>> = Vec::new();
@@ -593,7 +694,7 @@ fn run(opts: &DupeOptions, s: &DupeShared) -> DupeReport {
     if s.cancelled() {
         return finish(Vec::new(), n_files, bytes, true);
     }
-    confirmed.extend(regroup(full.into_iter().map(|(i, h)| ((items[i].size, h), i))));
+    confirmed.extend(regroup(not_blank(full).into_iter().map(|(i, h)| ((items[i].size, h), i))));
 
     // 5. Build report
     let mut groups: Vec<DupeGroup> = confirmed
@@ -612,7 +713,8 @@ fn run(opts: &DupeOptions, s: &DupeShared) -> DupeReport {
                     .cmp(&a.modified_ms)
                     .then_with(|| a.path.cmp(&b.path))
             });
-            DupeGroup { size, files }
+            let numbered_set = is_numbered_set(&files);
+            DupeGroup { size, files, numbered_set }
         })
         .collect();
     groups.sort_by(|a, b| {
@@ -794,6 +896,57 @@ mod tests {
         let r = s.result.lock().unwrap().clone().unwrap();
         assert!(r.cancelled);
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn vm_disks_and_blank_files_are_never_copies() {
+        let root = tmpdir("vm");
+        // Split, preallocated VM disk: identical all-zero extents.
+        for i in 1..=4 {
+            write(&root.join(format!("vm/Win-f{:03}.vmdk", i)), &vec![0u8; 100_000]);
+        }
+        // Even with real content, VM files are left out.
+        write(&root.join("vm/a.vhdx"), &pattern(50_000, 1));
+        write(&root.join("vm/b.vhdx"), &pattern(50_000, 1));
+        // Blank placeholder files of any type, small and large.
+        write(&root.join("blank/small1.bin"), &[0u8; 4096]);
+        write(&root.join("blank/small2.bin"), &[0u8; 4096]);
+        write(&root.join("blank/big1.dat"), &vec![0u8; 200_000]);
+        write(&root.join("blank/big2.dat"), &vec![0u8; 200_000]);
+        // A real pair still shows up.
+        write(&root.join("real/one.jpg"), &pattern(70_000, 9));
+        write(&root.join("real/two.jpg"), &pattern(70_000, 9));
+        let r = run_opts(vec![root.clone()], 1);
+        assert_eq!(r.groups.len(), 1, "{:?}", r.groups);
+        assert_eq!(paths(&r.groups[0]), vec!["one.jpg", "two.jpg"]);
+        assert_eq!(r.skipped_vm_files, 6);
+        assert_eq!(r.skipped_blank, 4);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn numbered_sets_are_flagged() {
+        let root = tmpdir("numbered");
+        for i in 1..=3 {
+            write(&root.join(format!("parts/data-{:03}.bin", i)), &pattern(40_000, 5));
+        }
+        write(&root.join("pics/photo.jpg"), &pattern(40_001, 6));
+        write(&root.join("pics/photo (2).jpg"), &pattern(40_001, 6));
+        write(&root.join("a/report.pdf"), &pattern(40_002, 7));
+        write(&root.join("b/report.pdf"), &pattern(40_002, 7));
+        let r = run_opts(vec![root.clone()], 1);
+        assert_eq!(r.groups.len(), 3);
+        for g in &r.groups {
+            let first = paths(g)[0].clone();
+            assert_eq!(g.numbered_set, first.starts_with("data-"), "{first}");
+        }
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn digit_shapes() {
+        assert_eq!(digit_shape("Windows 11 x64-f024.vmdk"), "windows # x#-f#.vmdk");
+        assert_eq!(digit_shape("photo (2).JPG"), "photo (#).jpg");
     }
 
     #[cfg(windows)]

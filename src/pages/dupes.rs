@@ -168,7 +168,11 @@ impl App {
                 return;
             };
             if rep.groups.is_empty() {
-                w::empty_state(ui, &pal, Icon::ShieldCheck, if rep.cancelled { "Search stopped" } else { "No copies" }, &format!("Checked {} files.", w::fmt_count(rep.files_scanned)), None);
+                let mut detail = format!("Checked {} files.", w::fmt_count(rep.files_scanned));
+                if rep.skipped_vm_files + rep.skipped_blank > 0 {
+                    detail.push_str(&format!(" Left out {} virtual machine and empty-space files on purpose.", w::fmt_count(rep.skipped_vm_files + rep.skipped_blank)));
+                }
+                w::empty_state(ui, &pal, Icon::ShieldCheck, if rep.cancelled { "Search stopped" } else { "No copies" }, &detail, None);
                 return;
             }
             let wasted: u64 = rep.groups.iter().map(|g| g.wasted()).sum();
@@ -191,11 +195,30 @@ impl App {
                 });
             });
             ui.add_space(12.0);
+            {
+                let mut left_out = Vec::new();
+                if rep.skipped_vm_files > 0 {
+                    left_out.push(format!("{} virtual machine files", w::fmt_count(rep.skipped_vm_files)));
+                }
+                if rep.skipped_blank > 0 {
+                    left_out.push(format!("{} files that hold only empty space", w::fmt_count(rep.skipped_blank)));
+                }
+                let numbered = rep.groups.iter().filter(|g| g.numbered_set).count();
+                if !left_out.is_empty() {
+                    crate::pages::cleaner::note(ui, &pal, Icon::ShieldCheck, pal.green, &format!("Left out {}: they can match byte for byte, yet each is a needed part of something larger.", left_out.join(" and ")));
+                    ui.add_space(8.0);
+                }
+                if numbered > 0 {
+                    crate::pages::cleaner::note(ui, &pal, Icon::Alert, pal.amber, &format!("{} {} numbered parts in one folder. They may be pieces of one file, so they are never selected for you. Check before removing.", numbered, if numbered == 1 { "group looks like" } else { "groups look like" }));
+                    ui.add_space(8.0);
+                }
+            }
             // actions: helpers on the left, the one destructive step on the right
             ui.horizontal(|ui| {
                 if w::secondary(ui, &pal, Some(Icon::Sparkles), "Keep newest, select the rest").clicked() {
                     self.dupes.marked.clear();
-                    for g in &rep.groups {
+                    // Numbered sets are likely pieces of one whole: the person picks those by hand.
+                    for g in rep.groups.iter().filter(|g| !g.numbered_set) {
                         for f in g.files.iter().skip(1) {
                             self.dupes.marked.insert(f.path.clone());
                         }
@@ -237,7 +260,13 @@ impl App {
                             let nx = hr.left() + 36.0;
                             let nw = gn.size().x.min(hr.width() * 0.45);
                             p.galley(pos2(nx, cy - gn.size().y / 2.0), gn, pal.text);
-                            p.text(pos2(nx + nw + 12.0, cy), Align2::LEFT_CENTER, format!("{} copies · {} each", g.files.len(), w::fmt_bytes(g.size)), theme::mono(11.5), pal.faint);
+                            let meta = p.layout_no_wrap(format!("{} copies · {} each", g.files.len(), w::fmt_bytes(g.size)), theme::mono(11.5), pal.faint);
+                            let mx = nx + nw + 12.0;
+                            let mw = meta.size().x;
+                            p.galley(pos2(mx, cy - meta.size().y / 2.0), meta, pal.faint);
+                            if g.numbered_set {
+                                w::paint_badge(p, mx + mw + 10.0, cy, "numbered parts", pal.amber, pal.amber.gamma_multiply(0.14), None, None);
+                            }
                             p.text(pos2(hr.right() - 10.0, cy), Align2::RIGHT_CENTER, format!("frees {}", w::fmt_bytes(g.wasted())), theme::mono(11.5), pal.accent);
                             for (j, f) in g.files.iter().enumerate() {
                                 let (rect, resp) = crate::pages::row_frame(ui, &pal, 30.0);
@@ -279,6 +308,7 @@ impl App {
         let bytes: u64 = self.dupes.report.as_ref().map(|r| r.groups.iter().map(|g| g.size * g.files.iter().filter(|f| self.dupes.marked.contains(&f.path)).count() as u64).sum()).unwrap_or(0);
         // never let every copy of a file go
         let all_gone = self.dupes.report.as_ref().map(|r| r.groups.iter().any(|g| g.files.iter().all(|f| self.dupes.marked.contains(&f.path)))).unwrap_or(false);
+        let parts = self.dupes.report.as_ref().map(|r| r.groups.iter().any(|g| g.numbered_set && g.files.iter().any(|f| self.dupes.marked.contains(&f.path)))).unwrap_or(false);
         let mut close = false;
         let mut go = false;
         let (_, bd) = w::modal(ctx, &pal, "dupe-del", 440.0, |ui| {
@@ -288,6 +318,10 @@ impl App {
             if all_gone {
                 ui.add_space(8.0);
                 crate::pages::cleaner::note(ui, &pal, Icon::Alert, pal.amber, "Every copy of at least one file is selected. Those groups keep their newest copy.");
+            }
+            if parts {
+                ui.add_space(8.0);
+                crate::pages::cleaner::note(ui, &pal, Icon::Alert, pal.amber, "Some selected files are numbered parts in one folder. If they belong together, removing one can break the rest.");
             }
             ui.add_space(14.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
