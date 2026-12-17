@@ -16,7 +16,7 @@ use crate::rules::{self, Rule};
 use crate::store::{self, Event, EventKind, Settings, ThemeChoice};
 use crate::theme::{self, Palette, RAIL_WIDTH, R_CONTROL, STATUS_H, TOP_H};
 use crate::widgets::{self as w, Toast, ToastKind};
-use crate::{diskmap, dupes, fx, programs, startup, sys};
+use crate::{diskmap, dupes, fx, programs, services, startup, sys, tasks};
 
 /// Scans finish quickly; keep the scan visuals up at least this long so they read.
 pub const MIN_SCAN_SECS: f64 = 1.6;
@@ -198,6 +198,16 @@ pub struct StartupState {
     pub loading: Option<Slot<Vec<startup::StartupItem>>>,
     pub since: f64,
     pub confirm_delete: Option<usize>,
+    /// 0 apps, 1 scheduled tasks, 2 services.
+    pub tab: usize,
+    pub tasks: Option<Vec<tasks::Task>>,
+    pub tasks_loading: Option<Slot<Vec<tasks::Task>>>,
+    pub services: Option<Vec<services::Service>>,
+    pub services_loading: Option<Slot<Vec<services::Service>>>,
+    /// Also list the tasks and services that ship with Windows.
+    pub show_windows: bool,
+    pub filter: String,
+    pub confirm_task: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -334,6 +344,18 @@ impl App {
                 }
             }
             "dupes" => app.start_dupes(),
+            a if a.starts_with("autostart:") => {
+                app.startup.tab = match &a[10..] {
+                    "tasks" | "tasks-all" => 1,
+                    "services" | "services-all" => 2,
+                    _ => 0,
+                };
+                app.startup.show_windows = a.ends_with("-all");
+            }
+            a if a.starts_with("dupes:") => {
+                app.dupes.roots = vec![PathBuf::from(&a[6..])];
+                app.start_dupes();
+            }
             // rehearsal of a deep uninstall: "deep:<part of the name>" stops at the list of
             // leftovers, "deepall:<...>" also removes the ticked ones
             a if a.starts_with("deep:") || a.starts_with("deepall:") => {
@@ -551,6 +573,14 @@ impl App {
             self.startup.loading = None;
             self.startup.since = t;
         }
+        if let Some(v) = take(&self.startup.tasks_loading) {
+            self.startup.tasks = Some(v);
+            self.startup.tasks_loading = None;
+        }
+        if let Some(v) = take(&self.startup.services_loading) {
+            self.startup.services = Some(v);
+            self.startup.services_loading = None;
+        }
         if let Some(v) = take(&self.programs.loading) {
             self.programs.items = Some(v);
             self.programs.loading = None;
@@ -713,6 +743,7 @@ impl App {
             self.cleaner.confirm = false;
             self.reg.confirm = false;
             self.startup.confirm_delete = None;
+            self.startup.confirm_task = None;
             self.programs.confirm = None;
             self.disk.confirm = None;
             self.dupes.confirm = false;
@@ -897,6 +928,8 @@ impl App {
 
     pub fn reload_startup(&mut self) {
         self.startup.loading = Some(load_async(startup::list));
+        self.startup.tasks_loading = Some(load_async(tasks::list));
+        self.startup.services_loading = Some(load_async(services::list));
     }
 }
 

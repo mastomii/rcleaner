@@ -20,9 +20,11 @@ mod deepclean;
 mod programs;
 mod registry;
 mod rules;
+mod services;
 mod startup;
 mod store;
 mod sys;
+mod tasks;
 mod theme;
 mod widgets;
 

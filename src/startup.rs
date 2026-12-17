@@ -1,4 +1,5 @@
-//! Startup entries (Run keys and Startup folders) with Task Manager-compatible enable/disable.
+//! Startup entries (Run and RunOnce keys, Startup folders) with Task Manager-compatible
+//! enable/disable. Scheduled tasks and services live in `tasks.rs` and `services.rs`.
 
 use std::path::PathBuf;
 
@@ -9,6 +10,8 @@ pub enum Location {
     MachineRun32,
     UserFolder,
     CommonFolder,
+    UserRunOnce,
+    MachineRunOnce,
 }
 
 impl Location {
@@ -19,11 +22,18 @@ impl Location {
             Location::MachineRun32 => "Registry (all users, 32-bit)",
             Location::UserFolder => "Startup folder (current user)",
             Location::CommonFolder => "Startup folder (all users)",
+            Location::UserRunOnce => "Next sign-in only (current user)",
+            Location::MachineRunOnce => "Next sign-in only (all users)",
         }
     }
 
     pub fn needs_admin(self) -> bool {
-        matches!(self, Location::MachineRun | Location::MachineRun32 | Location::CommonFolder)
+        matches!(self, Location::MachineRun | Location::MachineRun32 | Location::CommonFolder | Location::MachineRunOnce)
+    }
+
+    /// RunOnce entries run a single time and Windows has no switch for them: remove only.
+    pub fn can_toggle(self) -> bool {
+        !matches!(self, Location::UserRunOnce | Location::MachineRunOnce)
     }
 }
 
@@ -49,6 +59,7 @@ mod imp {
 
     const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
     const ERROR_FILE_NOT_FOUND: u32 = 2;
+    const RUN_ONCE: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce";
 
     /// (root, approved subkey) for a location.
     fn approved(loc: Location) -> (HKEY, String) {
@@ -58,6 +69,9 @@ mod imp {
             Location::MachineRun32 => (HKLM, "Run32"),
             Location::UserFolder => (HKCU, "StartupFolder"),
             Location::CommonFolder => (HKLM, "StartupFolder"),
+            // never read or written: RunOnce has no approval record
+            Location::UserRunOnce => (HKCU, "RunOnce"),
+            Location::MachineRunOnce => (HKLM, "RunOnce"),
         };
         (root, format!("{APPROVED}\\{sub}"))
     }
@@ -67,6 +81,8 @@ mod imp {
             Location::UserRun => Some((HKCU, RUN)),
             Location::MachineRun => Some((HKLM, RUN)),
             Location::MachineRun32 => Some((HKLM, RUN32)),
+            Location::UserRunOnce => Some((HKCU, RUN_ONCE)),
+            Location::MachineRunOnce => Some((HKLM, RUN_ONCE)),
             _ => None,
         }
     }
@@ -81,6 +97,9 @@ mod imp {
     }
 
     fn is_enabled(loc: Location, name: &str) -> bool {
+        if !loc.can_toggle() {
+            return true;
+        }
         let (root, path) = approved(loc);
         match open(root, &path).and_then(|k| k.get(name)) {
             Some(v) => v.data.first().is_none_or(|b| b & 1 == 0),
@@ -94,7 +113,7 @@ mod imp {
 
     pub fn list() -> Vec<StartupItem> {
         let mut out = Vec::new();
-        for loc in [Location::UserRun, Location::MachineRun, Location::MachineRun32] {
+        for loc in [Location::UserRun, Location::MachineRun, Location::MachineRun32, Location::UserRunOnce, Location::MachineRunOnce] {
             let Some((root, path)) = run_key(loc) else { continue };
             let Some(k) = open(root, path) else { continue };
             for v in k.values() {
@@ -155,6 +174,9 @@ mod imp {
     }
 
     pub fn set_enabled(item: &StartupItem, on: bool) -> Result<(), String> {
+        if !item.location.can_toggle() {
+            return Err("Windows has no on/off switch for this kind of entry.".into());
+        }
         let (root, path) = approved(item.location);
         let mut data = [0u8; 12];
         if on {
@@ -182,6 +204,9 @@ mod imp {
                 }
             }
             (None, None) => return Err("Nothing to delete".to_string()),
+        }
+        if !item.location.can_toggle() {
+            return Ok(());
         }
         // Best-effort cleanup of the approval record.
         let (root, path) = approved(item.location);

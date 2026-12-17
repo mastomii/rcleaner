@@ -67,7 +67,7 @@ impl App {
         }
         crate::pages::body(ui, "startup", |ui| {
             ui.horizontal(|ui| {
-                ui.vertical(|ui| w::page_title(ui, &pal, "Autostart", "Apps that open by themselves when you sign in. Turning them off makes Windows start faster."));
+                ui.vertical(|ui| w::page_title(ui, &pal, "Autostart", "Everything that starts on its own: apps at sign-in, scheduled tasks and background services. Fewer means a faster start."));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if w::icon_button(ui, &pal, Icon::Refresh, "Reload").clicked() {
                         self.reload_startup();
@@ -75,53 +75,97 @@ impl App {
                 });
             });
             ui.add_space(14.0);
-            let Some(items) = self.startup.items.clone() else {
-                skeleton(ui, &pal, 6);
-                return;
+            let show_win = self.startup.show_windows;
+            let q = self.startup.filter.trim().to_lowercase();
+            let n_apps = self.startup.items.as_ref().map(|v| v.len());
+            let n_tasks = self.startup.tasks.as_ref().map(|v| v.iter().filter(|t| show_win || !t.windows).count());
+            let n_svc = self.startup.services.as_ref().map(|v| v.iter().filter(|s| show_win || !s.windows).count());
+            let label = |name: &str, n: Option<usize>| match n {
+                Some(n) => format!("{name}  {n}"),
+                None => name.to_string(),
             };
-            if items.is_empty() {
-                w::empty_state(ui, &pal, Icon::Rocket, "Nothing starts with Windows", "Your sign-in is as light as it gets.", None);
-                return;
-            }
-            let on = items.iter().filter(|i| i.enabled).count();
-            let broken = items.iter().filter(|i| !i.target_exists).count();
-            figures(
-                ui,
-                &pal,
-                &[
-                    ("On", on.to_string(), "", pal.accent),
-                    ("Off", (items.len() - on).to_string(), "", pal.dim),
-                    ("Broken", broken.to_string(), "", if broken > 0 { pal.red } else { pal.faint }),
-                ],
-            );
-            ui.add_space(12.0);
-            let since = motion::since_shown(ui.ctx(), Id::new("startup-list")).min(self.startup.since as f32 + 99.0);
-            let mut toggle: Option<(usize, bool)> = None;
-            let mut reveal: Option<usize> = None;
-            let mut delete: Option<usize> = None;
-            w::card_with(ui, &pal, egui::Margin::symmetric(6, 4), |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for (k, it) in items.iter().enumerate() {
-                    let a = motion::stagger(since, k);
-                    ui.scope(|ui| {
-                        ui.set_opacity(a);
-                        let (rect, _) = crate::pages::row_frame(ui, &pal, 54.0);
-                        if k + 1 < items.len() {
-                            row_rule(ui, &pal, rect);
+            let tabs = [label("Apps", n_apps), label("Scheduled tasks", n_tasks), label("Services", n_svc)];
+            ui.horizontal(|ui| {
+                let refs: Vec<&str> = tabs.iter().map(|s| s.as_str()).collect();
+                if let Some(t) = w::segmented(ui, &pal, "autostart-tab", &refs, self.startup.tab) {
+                    self.startup.tab = t;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.startup.tab > 0 {
+                        let mut v = self.startup.show_windows;
+                        if w::switch(ui, &pal, &mut v).clicked() {
+                            self.startup.show_windows = v;
                         }
-                        let icon = it.target.as_ref().filter(|_| it.target_exists).map(|t| t.to_string_lossy().to_string());
-                        app_tile(ui, &pal, Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), vec2(32.0, 32.0)), &it.name, icon.as_deref());
-                        let p = ui.painter();
-                        let x = rect.left() + 52.0;
-                        let wdt = rect.width() - 340.0;
-                        let name_col = if it.enabled { pal.text } else { pal.dim };
-                        p.text(pos2(x, rect.center().y - 9.0), Align2::LEFT_CENTER, w::elide(p, &it.name, &theme::semibold(13.5), wdt), theme::semibold(13.5), name_col);
-                        p.text(pos2(x, rect.center().y + 10.0), Align2::LEFT_CENTER, w::elide(p, &it.command, &theme::mono(11.0), wdt), theme::mono(11.0), pal.faint);
-                        // right side controls
-                        let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(rect.right() - 300.0, rect.top()), pos2(rect.right() - 10.0, rect.bottom()))).layout(egui::Layout::right_to_left(egui::Align::Center)));
-                        let locked = it.location.needs_admin() && !self.admin;
-                        cui.add_enabled_ui(!locked, |ui| {
+                        ui.label(RichText::new("Show Windows items").size(12.5).color(pal.dim));
+                        ui.add_space(12.0);
+                    }
+                    w::search_field(ui, &pal, &mut self.startup.filter, "Filter", 220.0, "autostart-filter");
+                });
+            });
+            ui.add_space(12.0);
+            match self.startup.tab {
+                1 => self.startup_tasks(ui, &q),
+                2 => self.startup_services(ui, &q),
+                _ => self.startup_apps(ui, &q),
+            }
+        });
+    }
+
+    fn startup_apps(&mut self, ui: &mut Ui, q: &str) {
+        let pal = self.pal;
+        let Some(items) = self.startup.items.clone() else {
+            skeleton(ui, &pal, 6);
+            return;
+        };
+        if items.is_empty() {
+            w::empty_state(ui, &pal, Icon::Rocket, "Nothing starts with Windows", "Your sign-in is as light as it gets.", None);
+            return;
+        }
+        let on = items.iter().filter(|i| i.enabled).count();
+        let broken = items.iter().filter(|i| !i.target_exists).count();
+        figures(
+            ui,
+            &pal,
+            &[
+                ("On", on.to_string(), "", pal.accent),
+                ("Off", (items.len() - on).to_string(), "", pal.dim),
+                ("Broken", broken.to_string(), "", if broken > 0 { pal.red } else { pal.faint }),
+            ],
+        );
+        ui.add_space(12.0);
+        let shown: Vec<usize> = (0..items.len()).filter(|&k| q.is_empty() || items[k].name.to_lowercase().contains(q) || items[k].command.to_lowercase().contains(q)).collect();
+        if shown.is_empty() {
+            w::empty_state(ui, &pal, Icon::Search, "No matches", "Try another name.", None);
+            return;
+        }
+        let since = motion::since_shown(ui.ctx(), Id::new("startup-list")).min(self.startup.since as f32 + 99.0);
+        let mut toggle: Option<(usize, bool)> = None;
+        let mut reveal: Option<usize> = None;
+        let mut delete: Option<usize> = None;
+        w::card_with(ui, &pal, egui::Margin::symmetric(6, 4), |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (row, &k) in shown.iter().enumerate() {
+                let it = &items[k];
+                let a = motion::stagger(since, row);
+                ui.scope(|ui| {
+                    ui.set_opacity(a);
+                    let (rect, _) = crate::pages::row_frame(ui, &pal, 54.0);
+                    if row + 1 < shown.len() {
+                        row_rule(ui, &pal, rect);
+                    }
+                    let icon = it.target.as_ref().filter(|_| it.target_exists).map(|t| t.to_string_lossy().to_string());
+                    app_tile(ui, &pal, Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), vec2(32.0, 32.0)), &it.name, icon.as_deref());
+                    let p = ui.painter();
+                    let x = rect.left() + 52.0;
+                    let wdt = rect.width() - 400.0;
+                    let name_col = if it.enabled { pal.text } else { pal.dim };
+                    p.text(pos2(x, rect.center().y - 9.0), Align2::LEFT_CENTER, w::elide(p, &it.name, &theme::semibold(13.5), wdt), theme::semibold(13.5), name_col);
+                    p.text(pos2(x, rect.center().y + 10.0), Align2::LEFT_CENTER, w::elide(p, &it.command, &theme::mono(11.0), wdt), theme::mono(11.0), pal.faint);
+                    let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(rect.right() - 360.0, rect.top()), pos2(rect.right() - 10.0, rect.bottom()))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                    let locked = it.location.needs_admin() && !self.admin;
+                    cui.add_enabled_ui(!locked, |ui| {
+                        if it.location.can_toggle() {
                             let mut v = it.enabled;
                             let r = w::switch(ui, &pal, &mut v);
                             if r.clicked() {
@@ -130,49 +174,273 @@ impl App {
                             if locked {
                                 r.on_disabled_hover_text("Machine-wide entry: needs administrator rights.");
                             }
-                            ui.add_space(6.0);
-                            if w::small_icon(ui, &pal, Icon::Trash, "Remove from autostart").clicked() {
-                                delete = Some(k);
-                            }
-                        });
-                        if it.target.is_some() && w::small_icon(&mut cui, &pal, Icon::Folder, "Show in File Explorer").clicked() {
-                            reveal = Some(k);
+                        } else {
+                            ui.add_space(36.0);
                         }
-                        cui.add_space(6.0);
-                        if !it.target_exists {
-                            w::status_pill(&mut cui, "File missing", pal.red);
+                        ui.add_space(6.0);
+                        if w::small_icon(ui, &pal, Icon::Trash, "Remove from autostart").clicked() {
+                            delete = Some(k);
                         }
-                        w::badge(&mut cui, it.location.label(), pal.dim, pal.hover, Some(pal.border), None);
                     });
-                }
-            });
-            if let Some((k, v)) = toggle {
-                match crate::startup::set_enabled(&items[k], v) {
-                    Ok(()) => {
-                        if let Some(list) = self.startup.items.as_mut() {
-                            list[k].enabled = v;
-                        }
-                        let ctx = ui.ctx().clone();
-                        self.toast(&ctx, ToastKind::Success, format!("{} will {}start with Windows.", items[k].name, if v { "" } else { "no longer " }));
+                    if it.target.is_some() && w::small_icon(&mut cui, &pal, Icon::Folder, "Show in File Explorer").clicked() {
+                        reveal = Some(k);
                     }
-                    Err(e) => {
-                        let ctx = ui.ctx().clone();
-                        self.toast(&ctx, ToastKind::Error, e);
+                    cui.add_space(6.0);
+                    if !it.target_exists {
+                        w::status_pill(&mut cui, "File missing", pal.red);
                     }
-                }
-            }
-            if let Some(k) = reveal {
-                if let Some(t) = &items[k].target {
-                    crate::sys::reveal_in_explorer(t);
-                }
-            }
-            if let Some(k) = delete {
-                self.startup.confirm_delete = Some(k);
+                    w::badge(&mut cui, it.location.label(), pal.dim, pal.hover, Some(pal.border), None);
+                });
             }
         });
+        if let Some((k, v)) = toggle {
+            match crate::startup::set_enabled(&items[k], v) {
+                Ok(()) => {
+                    if let Some(list) = self.startup.items.as_mut() {
+                        list[k].enabled = v;
+                    }
+                    let ctx = ui.ctx().clone();
+                    self.toast(&ctx, ToastKind::Success, format!("{} will {}start with Windows.", items[k].name, if v { "" } else { "no longer " }));
+                }
+                Err(e) => {
+                    let ctx = ui.ctx().clone();
+                    self.toast(&ctx, ToastKind::Error, e);
+                }
+            }
+        }
+        if let Some(k) = reveal {
+            if let Some(t) = &items[k].target {
+                crate::sys::reveal_in_explorer(t);
+            }
+        }
+        if let Some(k) = delete {
+            self.startup.confirm_delete = Some(k);
+        }
+    }
+
+    fn startup_tasks(&mut self, ui: &mut Ui, q: &str) {
+        let pal = self.pal;
+        let Some(all) = self.startup.tasks.clone() else {
+            skeleton(ui, &pal, 6);
+            return;
+        };
+        let show_win = self.startup.show_windows;
+        let list: Vec<usize> = (0..all.len()).filter(|&k| show_win || !all[k].windows).collect();
+        let on = list.iter().filter(|&&k| all[k].enabled).count();
+        let at_start = list.iter().filter(|&&k| all[k].enabled && all[k].at_start()).count();
+        let broken = list.iter().filter(|&&k| !all[k].target_exists).count();
+        figures(
+            ui,
+            &pal,
+            &[
+                ("On", on.to_string(), "", pal.accent),
+                ("At sign-in or start-up", at_start.to_string(), "", pal.text),
+                ("Off", (list.len() - on).to_string(), "", pal.dim),
+                ("Broken", broken.to_string(), "", if broken > 0 { pal.red } else { pal.faint }),
+            ],
+        );
+        ui.add_space(12.0);
+        let shown: Vec<usize> = list
+            .into_iter()
+            .filter(|&k| q.is_empty() || all[k].path.to_lowercase().contains(q) || all[k].command.to_lowercase().contains(q) || all[k].author.to_lowercase().contains(q))
+            .collect();
+        if shown.is_empty() {
+            let (title, sub) = if q.is_empty() { ("No scheduled tasks", "Turn on Show Windows items to see the ones Windows uses.") } else { ("No matches", "Try another name.") };
+            w::empty_state(ui, &pal, Icon::Clock, title, sub, None);
+            return;
+        }
+        let since = motion::since_shown(ui.ctx(), Id::new(("tasks-list", show_win)));
+        let mut toggle: Option<(usize, bool)> = None;
+        let mut reveal: Option<usize> = None;
+        let mut delete: Option<usize> = None;
+        w::card_with(ui, &pal, egui::Margin::symmetric(6, 4), |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (row, &k) in shown.iter().enumerate() {
+                let it = &all[k];
+                ui.scope(|ui| {
+                    ui.set_opacity(motion::stagger(since, row));
+                    let (rect, _) = crate::pages::row_frame(ui, &pal, 54.0);
+                    if row + 1 < shown.len() {
+                        row_rule(ui, &pal, rect);
+                    }
+                    let icon = it.target.as_ref().filter(|_| it.target_exists).map(|t| t.to_string_lossy().to_string());
+                    app_tile(ui, &pal, Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), vec2(32.0, 32.0)), &it.name, icon.as_deref());
+                    let p = ui.painter();
+                    let x = rect.left() + 52.0;
+                    let wdt = rect.width() - 460.0;
+                    let title = if it.folder.is_empty() { it.name.clone() } else { format!("{}  ·  {}", it.name, it.folder) };
+                    let sub = if it.command.is_empty() { it.author.clone() } else { it.command.clone() };
+                    p.text(pos2(x, rect.center().y - 9.0), Align2::LEFT_CENTER, w::elide(p, &title, &theme::semibold(13.5), wdt), theme::semibold(13.5), if it.enabled { pal.text } else { pal.dim });
+                    p.text(pos2(x, rect.center().y + 10.0), Align2::LEFT_CENTER, w::elide(p, &sub, &theme::mono(11.0), wdt), theme::mono(11.0), pal.faint);
+                    let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(rect.right() - 420.0, rect.top()), pos2(rect.right() - 10.0, rect.bottom()))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                    let locked = !it.mine && !self.admin;
+                    cui.add_enabled_ui(!locked, |ui| {
+                        let mut v = it.enabled;
+                        let r = w::switch(ui, &pal, &mut v);
+                        if r.clicked() {
+                            toggle = Some((k, v));
+                        }
+                        if locked {
+                            r.on_disabled_hover_text("Runs as another account or as Windows: needs administrator rights.");
+                        }
+                        ui.add_space(6.0);
+                        if w::small_icon(ui, &pal, Icon::Trash, "Delete this task").clicked() {
+                            delete = Some(k);
+                        }
+                    });
+                    if it.target.is_some() && w::small_icon(&mut cui, &pal, Icon::Folder, "Show in File Explorer").clicked() {
+                        reveal = Some(k);
+                    }
+                    cui.add_space(6.0);
+                    if !it.target_exists {
+                        w::status_pill(&mut cui, "File missing", pal.red);
+                    }
+                    let trig = it.trigger_text();
+                    if it.at_start() {
+                        w::badge(&mut cui, &trig, pal.accent, pal.accent_soft, None, None);
+                    } else {
+                        w::badge(&mut cui, &trig, pal.dim, pal.hover, Some(pal.border), None);
+                    }
+                    if it.windows {
+                        cui.add_space(4.0);
+                        w::badge(&mut cui, "Windows", pal.faint, pal.hover, None, None);
+                    }
+                })
+                .response
+                .on_hover_text(if it.description.is_empty() { it.path.clone() } else { format!("{}\n{}", it.path, it.description) });
+            }
+        });
+        if let Some((k, v)) = toggle {
+            let ctx = ui.ctx().clone();
+            match crate::tasks::set_enabled(&all[k], v) {
+                Ok(()) => {
+                    if let Some(list) = self.startup.tasks.as_mut() {
+                        list[k].enabled = v;
+                    }
+                    self.toast(&ctx, ToastKind::Success, format!("{} is {}.", all[k].name, if v { "on" } else { "off" }));
+                }
+                Err(e) => self.toast(&ctx, ToastKind::Error, e),
+            }
+        }
+        if let Some(k) = reveal {
+            if let Some(t) = &all[k].target {
+                crate::sys::reveal_in_explorer(t);
+            }
+        }
+        if let Some(k) = delete {
+            self.startup.confirm_task = Some(all[k].path.clone());
+        }
+    }
+
+    fn startup_services(&mut self, ui: &mut Ui, q: &str) {
+        let pal = self.pal;
+        let Some(all) = self.startup.services.clone() else {
+            skeleton(ui, &pal, 6);
+            return;
+        };
+        let show_win = self.startup.show_windows;
+        let list: Vec<usize> = (0..all.len()).filter(|&k| show_win || !all[k].windows).collect();
+        let auto = list.iter().filter(|&&k| all[k].mode.starts_with_windows()).count();
+        let running = list.iter().filter(|&&k| all[k].running).count();
+        let disabled = list.iter().filter(|&&k| all[k].mode == crate::services::StartMode::Disabled).count();
+        figures(
+            ui,
+            &pal,
+            &[
+                ("Start with Windows", auto.to_string(), "", pal.accent),
+                ("Running now", running.to_string(), "", pal.text),
+                ("Disabled", disabled.to_string(), "", pal.dim),
+            ],
+        );
+        ui.add_space(12.0);
+        if !self.admin {
+            crate::pages::cleaner::note(ui, &pal, Icon::Shield, pal.amber, "Changing how a service starts needs administrator rights. Use Settings → Restart as administrator.");
+            ui.add_space(10.0);
+        }
+        let shown: Vec<usize> = list
+            .into_iter()
+            .filter(|&k| q.is_empty() || all[k].display.to_lowercase().contains(q) || all[k].name.to_lowercase().contains(q) || all[k].command.to_lowercase().contains(q))
+            .collect();
+        if shown.is_empty() {
+            w::empty_state(ui, &pal, Icon::Cpu, if q.is_empty() { "No services" } else { "No matches" }, "", None);
+            return;
+        }
+        let since = motion::since_shown(ui.ctx(), Id::new(("services-list", show_win)));
+        let mut change: Option<(usize, crate::services::StartMode)> = None;
+        let mut reveal: Option<usize> = None;
+        let options: Vec<(crate::services::StartMode, String)> = crate::services::StartMode::CHOICES.iter().map(|m| (*m, m.label().to_string())).collect();
+        w::card_with(ui, &pal, egui::Margin::symmetric(6, 4), |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (row, &k) in shown.iter().enumerate() {
+                let it = &all[k];
+                ui.scope(|ui| {
+                    ui.set_opacity(motion::stagger(since, row));
+                    let (rect, _) = crate::pages::row_frame(ui, &pal, 54.0);
+                    if row + 1 < shown.len() {
+                        row_rule(ui, &pal, rect);
+                    }
+                    let icon = it.target.as_ref().filter(|_| it.target_exists).map(|t| t.to_string_lossy().to_string());
+                    app_tile(ui, &pal, Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), vec2(32.0, 32.0)), &it.display, icon.as_deref());
+                    let p = ui.painter();
+                    let x = rect.left() + 52.0;
+                    let wdt = rect.width() - 470.0;
+                    let off = it.mode == crate::services::StartMode::Disabled;
+                    p.text(pos2(x, rect.center().y - 9.0), Align2::LEFT_CENTER, w::elide(p, &it.display, &theme::semibold(13.5), wdt), theme::semibold(13.5), if off { pal.dim } else { pal.text });
+                    p.text(pos2(x, rect.center().y + 10.0), Align2::LEFT_CENTER, w::elide(p, &format!("{}  ·  {}", it.name, it.command), &theme::mono(11.0), wdt), theme::mono(11.0), pal.faint);
+                    let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(rect.right() - 430.0, rect.top()), pos2(rect.right() - 10.0, rect.bottom()))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                    let locked = !self.admin || it.mode == crate::services::StartMode::Early;
+                    cui.add_enabled_ui(!locked, |ui| {
+                        let mut m = it.mode;
+                        if it.mode == crate::services::StartMode::Early {
+                            w::badge(ui, it.mode.label(), pal.dim, pal.hover, Some(pal.border), None);
+                        } else if w::select(ui, &format!("svc-mode-{}", it.name), &mut m, &options, 170.0) && m != it.mode {
+                            change = Some((k, m));
+                        }
+                    });
+                    if it.target.is_some() && w::small_icon(&mut cui, &pal, Icon::Folder, "Show in File Explorer").clicked() {
+                        reveal = Some(k);
+                    }
+                    cui.add_space(6.0);
+                    if !it.target_exists {
+                        w::status_pill(&mut cui, "File missing", pal.red);
+                    }
+                    if it.running {
+                        w::status_pill(&mut cui, "Running", pal.green);
+                    } else {
+                        w::badge(&mut cui, "Stopped", pal.faint, pal.hover, None, None);
+                    }
+                    if it.windows {
+                        cui.add_space(4.0);
+                        w::badge(&mut cui, "Windows", pal.faint, pal.hover, None, None);
+                    }
+                })
+                .response
+                .on_hover_text(if it.description.is_empty() { it.name.clone() } else { it.description.clone() });
+            }
+        });
+        if let Some((k, m)) = change {
+            let ctx = ui.ctx().clone();
+            match crate::services::set_mode(&all[k], m) {
+                Ok(()) => {
+                    if let Some(list) = self.startup.services.as_mut() {
+                        list[k].mode = m;
+                    }
+                    self.toast(&ctx, ToastKind::Success, format!("{} now starts: {}.", all[k].display, m.label().to_lowercase()));
+                }
+                Err(e) => self.toast(&ctx, ToastKind::Error, e),
+            }
+        }
+        if let Some(k) = reveal {
+            if let Some(t) = &all[k].target {
+                crate::sys::reveal_in_explorer(t);
+            }
+        }
     }
 
     pub fn startup_confirm(&mut self, ctx: &egui::Context) {
+        self.startup_task_confirm(ctx);
         let pal = self.pal;
         let Some(k) = self.startup.confirm_delete else { return };
         let Some(item) = self.startup.items.as_ref().and_then(|v| v.get(k)).cloned() else {
@@ -208,6 +476,50 @@ impl App {
             self.startup.confirm_delete = None;
         } else if close || bd {
             self.startup.confirm_delete = None;
+        }
+    }
+
+    fn startup_task_confirm(&mut self, ctx: &egui::Context) {
+        let pal = self.pal;
+        let Some(path) = self.startup.confirm_task.clone() else { return };
+        let Some(task) = self.startup.tasks.as_ref().and_then(|v| v.iter().find(|t| t.path == path)).cloned() else {
+            self.startup.confirm_task = None;
+            return;
+        };
+        let mut close = false;
+        let mut go = false;
+        let (_, bd) = w::modal(ctx, &pal, "task-del", 440.0, |ui| {
+            let sub = if task.windows {
+                "This task belongs to Windows. Turning it off is safer than deleting it, and a deleted task cannot be brought back here."
+            } else {
+                "The task is removed from the Task Scheduler and cannot be brought back here. Turning it off keeps it, just in case."
+            };
+            if w::dialog_header(ui, &pal, &format!("Delete {}?", task.name), sub) {
+                close = true;
+            }
+            ui.add_space(14.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if w::danger(ui, &pal, Some(Icon::Trash), "Delete task").clicked() {
+                    go = true;
+                }
+                if w::secondary(ui, &pal, None, "Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if go {
+            match crate::tasks::delete(&task) {
+                Ok(()) => {
+                    if let Some(v) = self.startup.tasks.as_mut() {
+                        v.retain(|t| t.path != path);
+                    }
+                    self.toast(ctx, ToastKind::Success, format!("{} deleted.", task.name));
+                }
+                Err(e) => self.toast(ctx, ToastKind::Error, e),
+            }
+            self.startup.confirm_task = None;
+        } else if close || bd {
+            self.startup.confirm_task = None;
         }
     }
 
