@@ -56,14 +56,17 @@ which keeps the plain `rusty-cleaner.exe` as a workflow artifact.
 - **Leftovers** - finds registry entries that point at programs and files that no longer exist
   (missing app paths, obsolete uninstall entries, dead startup entries, stale caches and
   installer folders) and removes the ones you choose, after saving a `.reg` backup.
-- **Autostart** - see what opens when you sign in, turn entries off or on without deleting them,
-  and spot entries whose program is gone.
+- **Autostart** - everything that starts on its own, in three tabs: apps at sign-in (Run and
+  RunOnce keys, Startup folders), scheduled tasks with what triggers them, and background
+  services with how they start. Turn entries off without deleting them and spot ones whose
+  program is gone. Windows' own tasks and services are hidden until you ask for them.
 - **Apps** - every installed program with its icon, size and install date. Uninstall runs the
   app's own uninstaller, then looks for folders, shortcuts and registry keys it left behind.
 - **Space map** - scan a drive or folder to see which file types and folders take the most room,
   drill into the biggest folders and send large files to the Recycle Bin.
 - **Copies** - find identical files (compared by size, then by content hash) in the folders you
-  pick, keep the newest and recycle the rest.
+  pick, keep the newest and recycle the rest. Virtual machine disks and files that hold only
+  empty space are never offered, and numbered parts are never selected for you.
 - **Log** - everything Rusty Cleaner has done on this PC, with how much space it freed.
 - **Easy on the eyes** - light, dark or system theme with a smooth crossfade, quiet animations
   while scanning and sweeping, and keyboard shortcuts (`Ctrl+1` … `Ctrl+9`) for every page.
@@ -76,6 +79,8 @@ Cleaning tools should never surprise you. Rusty Cleaner is built around a few ha
   sweeping asks for a final confirmation (you can turn that off in Settings).
 - **Your files go to the Recycle Bin.** Files from Space map and Copies are recycled, never
   deleted outright, and Copies always keeps at least one copy of every file.
+- **Look-alikes are not copies.** Virtual machine disks and preallocated files can match byte
+  for byte while each is a required piece of something larger, so Copies leaves them out.
 - **Registry backups.** Before any registry entry is removed it is exported to a `.reg` file you
   can double-click to undo. If the backup fails, nothing is changed.
 - **No surprises from links.** Symbolic links and junctions are never followed, and folder rules
